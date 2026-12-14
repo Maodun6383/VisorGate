@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, minimum-scale=1.0, user-scalable=no" />
+    <title>Visorgate</title>
+    <link rel="icon" type="image/png" href="./icon.png" />
+    <style>
+      :root { --bg: #0f1311; --card: #1a201c; --line: #2c352e; --text: #e6ece7; --muted: #9aa79d; --g: #7dff9b; }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.45 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+        touch-action: manipulation; -webkit-text-size-adjust: 100%; overscroll-behavior: none; }
+      main { max-width: 640px; margin: 0 auto; padding: 14px 14px 40px; }
+      header { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 10px; }
+      h1 { font-size: 20px; margin: 0; letter-spacing: .5px; }
+      header span { font-size: 12px; color: var(--muted); }
+      h2 { font-size: 13px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); margin: 20px 0 8px; }
+      #preview { width: 100%; aspect-ratio: 2 / 1; background: #000; border-radius: 12px; border: 1px solid var(--line); display: block; }
+      dl.stat { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; font-size: 14px; }
+      dl.stat dt { color: var(--muted); }
+      dl.stat dd { margin: 0; overflow-wrap: anywhere; }
+      .row { display: flex; gap: 8px; margin: 8px 0; }
+      .row input { flex: 1; min-width: 0; }
+      .row button { flex: 1; }
+      .row button#show { flex: 0 0 auto; }
+      input { font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 10px; min-height: 44px; padding: 8px 10px; width: 100%; }
+      button { font: inherit; color: var(--text); background: var(--card); border: 1px solid var(--line); border-radius: 10px; min-height: 44px; padding: 8px 10px; cursor: pointer; }
+      button.on { border-color: var(--g); box-shadow: inset 0 0 0 1px var(--g); color: var(--g); }
+      .toggles { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+      .seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; }
+      label { display: block; margin: 12px 0 6px; font-size: 13px; color: var(--muted); }
+      .note { color: var(--muted); font-size: 13px; margin: 6px 0; }
+      .help { margin: 0; padding-left: 18px; color: var(--muted); font-size: 14px; }
+      .help b { color: var(--text); font-weight: 600; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header><h1>Visorgate</h1><span>G2 radar HUD</span></header>
+      <canvas id="preview" aria-label="Gözlük önizlemesi"></canvas>
+      <div id="settings"></div>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
