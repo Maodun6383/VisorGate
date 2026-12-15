@@ -32,11 +32,25 @@
       .note { color: var(--muted); font-size: 13px; margin: 6px 0; }
       .help { margin: 0; padding-left: 18px; color: var(--muted); font-size: 14px; }
       .help b { color: var(--text); font-weight: 600; }
+      [hidden] { display: none !important; }
+      .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; margin-bottom: 8px; }
+      .card p { margin: 2px 0; }
+      .navdest { font-size: 17px; font-weight: 600; color: var(--g); }
+      .navline { font-size: 14px; }
+      .results { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+      .results button { width: 100%; text-align: left; display: flex; flex-direction: column; gap: 2px; }
+      .pname { font-weight: 600; }
+      .pdetail { font-size: 13px; color: var(--muted); }
+      .favs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+      .fav { display: flex; }
+      .fav button { border-radius: 10px 0 0 10px; }
+      .fav button.del { border-radius: 0 10px 10px 0; border-left: 0; min-width: 44px; color: var(--muted); }
+      .credits { color: var(--muted); font-size: 12px; margin-top: 24px; }
     </style>
   </head>
   <body>
     <main>
-      <header><h1>Visorgate</h1><span>G2 radar HUD</span></header>
+      <header><h1>Visorgate</h1><span>G2 radar ve navigasyon</span></header>
       <canvas id="preview" aria-label="Gözlük önizlemesi"></canvas>
       <div id="settings"></div>
     </main>

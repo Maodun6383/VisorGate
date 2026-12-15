@@ -1,21 +1,24 @@
 // Settings and small persisted state. Stored in the Even app's storage when
-// the bridge is present (localStorage kept as a mirror), so the API key stays
-// on this phone only — it is never part of the build or the repository.
+// the bridge is present (localStorage kept as a mirror), so the TomTom key
+// stays on this phone only — it is never part of the build or the repository.
 
-import type { KV } from './tiles'
+import type { Destination } from './nav'
+import type { KV } from './vtiles'
 
 export interface Settings {
-  apiKey: string
+  tomtomKey: string
+  favorites: Destination[]
   traffic: boolean
   showCompass: boolean
   zoomOffset: number // -2 (far) … +2 (near), added to the speed-based zoom
   refreshMs: 1000 | 500
-  dailyCap: number // tiles per day; fetching stops beyond this
+  dailyCap: number // TomTom traffic tiles per day; fetching stops beyond this
   simulate: boolean
 }
 
 export const DEFAULT_SETTINGS: Settings = {
-  apiKey: '',
+  tomtomKey: '',
+  favorites: [],
   traffic: true,
   showCompass: true,
   zoomOffset: 0,
@@ -63,7 +66,13 @@ export function useBridgeStorage(bridge: {
 
 export function sanitize(s: Partial<Settings>): Settings {
   const out: Settings = { ...DEFAULT_SETTINGS, ...s }
-  out.apiKey = typeof out.apiKey === 'string' ? out.apiKey.trim() : ''
+  out.tomtomKey = typeof out.tomtomKey === 'string' ? out.tomtomKey.trim() : ''
+  out.favorites = Array.isArray(out.favorites)
+    ? out.favorites
+      .filter(f => f && typeof f.name === 'string' && Number.isFinite(f.lat) && Number.isFinite(f.lon))
+      .slice(0, 20)
+      .map(f => ({ name: f.name.slice(0, 60), lat: f.lat, lon: f.lon }))
+    : []
   out.traffic = out.traffic !== false
   out.showCompass = out.showCompass !== false
   out.zoomOffset = Math.max(-2, Math.min(2, Math.round(Number(out.zoomOffset) || 0)))
@@ -77,7 +86,9 @@ export function sanitize(s: Partial<Settings>): Settings {
 export async function loadSettings(): Promise<Settings> {
   try {
     const raw = await store.get(KEY)
-    return sanitize(raw ? JSON.parse(raw) : {})
+    const parsed = raw ? JSON.parse(raw) : {}
+    delete parsed.apiKey // v0.1 stored a Google key; no longer used
+    return sanitize(parsed)
   } catch {
     return { ...DEFAULT_SETTINGS }
   }

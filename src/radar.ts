@@ -1,13 +1,14 @@
 // Heading-up radar map renderer — the map part only (ring, arrow and labels
-// are drawn on top in hud.ts). Pure: tile arrays in, 4-bit levels out.
+// are drawn on top in hud.ts). Vector tiles in, 4-bit levels out.
 //
 // Traffic encoding on a one-colour display (approved design):
 //   free flow → plain road (no mark)
 //   slow      → dashed line, medium brightness
 //   jam       → thick solid line, full brightness
+// With a route, the road ahead becomes a hollow tube the traffic marks fill.
 
-import { BASE_MAX_LEVEL, Traffic } from './classify'
-import { TILE, type Point } from './geo'
+import { Congestion, RoadKind, type BaseTile, type Line, type TrafficTile } from './mvt'
+import { Raster } from './raster'
 
 export const RADAR_SIZE = 144
 export const RADAR_CENTER = 72 // ring centre (x and y)
@@ -17,150 +18,112 @@ export const CAR_Y = 82 // car sits a little low: more road ahead than behind
 
 export const LEVEL_SLOW = 10
 export const LEVEL_JAM = 15
-const DASH_PERIOD = 10 // px along the road
-const DASH_ON = 6
+export const LEVEL_ROUTE = 12
+const DASH = { period: 10, on: 6 }
 
-export interface TileSource {
-  /** Brightness levels (0..BASE_MAX_LEVEL) for a 256×256 tile, or null if not loaded. */
-  base(z: number, x: number, y: number): Uint8Array | null
-  /** Traffic classes for a 256×256 tile, or null if not loaded / traffic off. */
-  traffic(z: number, x: number, y: number): Uint8Array | null
+/** Road look at zoom 16: [level, width px]. Widths scale with zoom. */
+const ROAD_STYLE: Record<RoadKind, [number, number]> = {
+  [RoadKind.Motorway]: [6, 4.2],
+  [RoadKind.Trunk]: [6, 4],
+  [RoadKind.Primary]: [5, 3.4],
+  [RoadKind.Secondary]: [5, 3],
+  [RoadKind.Tertiary]: [4, 2.6],
+  [RoadKind.Minor]: [3, 2],
+  [RoadKind.Service]: [2, 1.4],
+  [RoadKind.Water]: [2, 1],
 }
 
 export interface RadarView {
-  z: number
-  car: Point // world pixels at zoom z
+  z: number // view zoom (fractional allowed)
+  u: number // car, normalised Mercator
+  v: number
   heading: number // degrees clockwise from north; screen-up points here
-  traffic: boolean
 }
 
-export interface RadarResult {
-  levels: Uint8Array // RADAR_SIZE², 0..15, 0 outside the circle
-  missingBase: number // samples whose base tile was not loaded
+export interface RadarLayers {
+  base: BaseTile[]
+  traffic: TrafficTile[] | null
+  /** Route ahead of the car, normalised Mercator pairs. */
+  route?: Float64Array | null
 }
 
-/** Tiles the radar needs for this view (base layer keys "z/x/y"). */
-export function neededTiles(view: RadarView): { z: number; x: number; y: number }[] {
-  const reach = RADAR_RADIUS + Math.hypot(CAR_X - RADAR_CENTER, CAR_Y - RADAR_CENTER) + 2
-  const n = 2 ** view.z
-  const x0 = Math.floor((view.car.x - reach) / TILE)
-  const x1 = Math.floor((view.car.x + reach) / TILE)
-  const y0 = Math.max(0, Math.floor((view.car.y - reach) / TILE))
-  const y1 = Math.min(n - 1, Math.floor((view.car.y + reach) / TILE))
-  const out: { z: number; x: number; y: number }[] = []
-  for (let ty = y0; ty <= y1; ty++) {
-    for (let tx = x0; tx <= x1; tx++) out.push({ z: view.z, x: ((tx % n) + n) % n, y: ty })
-  }
+/** Tile coordinates (at zoom tz) the radar needs for this view. */
+export function tilesFor(view: RadarView, tz: number): { x: number; y: number }[] {
+  const S = 256 * 2 ** view.z
+  const reach = (RADAR_RADIUS + Math.hypot(CAR_X - RADAR_CENTER, CAR_Y - RADAR_CENTER) + 4) / S
+  const n = 2 ** tz
+  const x0 = Math.floor((view.u - reach) * n)
+  const x1 = Math.floor((view.u + reach) * n)
+  const y0 = Math.max(0, Math.floor((view.v - reach) * n))
+  const y1 = Math.min(n - 1, Math.floor((view.v + reach) * n))
+  const out: { x: number; y: number }[] = []
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) out.push({ x: ((x % n) + n) % n, y })
   return out
 }
 
-export function renderRadarMap(src: TileSource, view: RadarView): RadarResult {
-  const S = RADAR_SIZE
-  const levels = new Uint8Array(S * S)
-  const cls = new Uint8Array(S * S)
-  const inside = new Uint8Array(S * S)
+/** Screen transform for a view: normalised Mercator → radar pixels. */
+export function projector(view: RadarView) {
+  const S = 256 * 2 ** view.z
   const θ = (view.heading * Math.PI) / 180
   const c = Math.cos(θ)
   const s = Math.sin(θ)
-  const n = 2 ** view.z
-  const r2 = RADAR_RADIUS * RADAR_RADIUS
-  let missingBase = 0
-
-  // Tiny per-call cache so we don't hit the store 20 000 times.
-  let lastKey = -1
-  let lastBase: Uint8Array | null = null
-  let lastTraffic: Uint8Array | null = null
-
-  for (let py = 0; py < S; py++) {
-    for (let px = 0; px < S; px++) {
-      const i = py * S + px
-      const ox = px + 0.5 - RADAR_CENTER
-      const oy = py + 0.5 - RADAR_CENTER
-      if (ox * ox + oy * oy > r2) continue
-      inside[i] = 1
-      // Screen offset from the car → world offset (screen-up = heading).
-      const dx = px + 0.5 - CAR_X
-      const dy = py + 0.5 - CAR_Y
-      const wx = view.car.x + dx * c - dy * s
-      const wy = view.car.y + dx * s + dy * c
-      const ty = Math.floor(wy / TILE)
-      if (ty < 0 || ty >= n) continue
-      const txRaw = Math.floor(wx / TILE)
-      const tx = ((txRaw % n) + n) % n
-      const key = ty * n + tx
-      if (key !== lastKey) {
-        lastKey = key
-        lastBase = src.base(view.z, tx, ty)
-        lastTraffic = view.traffic ? src.traffic(view.z, tx, ty) : null
-      }
-      const lx = Math.floor(wx - txRaw * TILE)
-      const ly = Math.floor(wy - ty * TILE)
-      const j = ly * TILE + lx
-      if (lastBase) levels[i] = Math.min(BASE_MAX_LEVEL, lastBase[j])
-      else missingBase++
-      if (lastTraffic) cls[i] = lastTraffic[j]
-    }
-  }
-
-  if (view.traffic) applyTraffic(levels, cls, inside)
-  return { levels, missingBase }
-}
-
-function applyTraffic(levels: Uint8Array, cls: Uint8Array, inside: Uint8Array): void {
-  const S = RADAR_SIZE
-  // Both traffic marks are widened by a pixel each side so they read as
-  // lines on top of the road rather than specks inside it.
-  const jam = dilate(cls, Traffic.Jam)
-  const slow = dilate(cls, Traffic.Slow)
-  const R = 4
-  for (let y = 0; y < S; y++) {
-    for (let x = 0; x < S; x++) {
-      const i = y * S + x
-      if (!inside[i]) continue
-      if (jam[i]) { levels[i] = LEVEL_JAM; continue }
-      if (!slow[i]) continue
-      // Slow: dashes along the road. The road's local direction is the
-      // principal axis of nearby slow pixels.
-      let k = 0, mx = 0, my = 0, sxx = 0, syy = 0, sxy = 0
-      for (let yy = Math.max(0, y - R); yy <= Math.min(S - 1, y + R); yy++) {
-        for (let xx = Math.max(0, x - R); xx <= Math.min(S - 1, x + R); xx++) {
-          if (cls[yy * S + xx] !== Traffic.Slow) continue
-          const ex = xx - x
-          const ey = yy - y
-          k++; mx += ex; my += ey; sxx += ex * ex; syy += ey * ey; sxy += ex * ey
-        }
-      }
-      let on = true
-      if (k >= 3) {
-        mx /= k; my /= k
-        const φ = 0.5 * Math.atan2(2 * (sxy / k - mx * my), sxx / k - mx * mx - (syy / k - my * my))
-        // Distance along the road, measured from the car on screen. Anchoring
-        // to the car keeps direction noise small (its effect grows with
-        // distance from the anchor) and keeps the dashes still between 1 Hz
-        // updates instead of hopping along the road.
-        const phase = (x + 0.5 - CAR_X) * Math.cos(φ) + (y + 0.5 - CAR_Y) * Math.sin(φ)
-        // The axis has no sign (φ and φ+180° are the same road), so the
-        // pattern is symmetric around 0: dashes centred on multiples of the
-        // period look the same whichever way the projection runs.
-        const m = ((phase % DASH_PERIOD) + DASH_PERIOD) % DASH_PERIOD
-        on = m < DASH_ON / 2 || m > DASH_PERIOD - DASH_ON / 2
-      }
-      if (on) levels[i] = LEVEL_SLOW
-    }
+  const reach = (RADAR_RADIUS + 20) / S
+  return {
+    S,
+    x: (u: number, v: number) => CAR_X + ((u - view.u) * c + (v - view.v) * s) * S,
+    y: (u: number, v: number) => CAR_Y + (-(u - view.u) * s + (v - view.v) * c) * S,
+    visible: (l: Line) => l.maxU >= view.u - reach && l.minU <= view.u + reach && l.maxV >= view.v - reach && l.minV <= view.v + reach,
   }
 }
 
-/** Pixels of class `c`, grown by one pixel in every direction. */
-function dilate(cls: Uint8Array, c: number): Uint8Array {
-  const S = RADAR_SIZE
-  const out = new Uint8Array(S * S)
-  for (let y = 0; y < S; y++) {
-    for (let x = 0; x < S; x++) {
-      if (cls[y * S + x] !== c) continue
-      for (let yy = Math.max(0, y - 1); yy <= Math.min(S - 1, y + 1); yy++) {
-        for (let xx = Math.max(0, x - 1); xx <= Math.min(S - 1, x + 1); xx++) out[yy * S + xx] = 1
+const zoomScale = (z: number) => Math.max(0.45, 2 ** ((z - 16) * 0.5))
+
+export function renderRadar(view: RadarView, layers: RadarLayers): Uint8Array {
+  const r = new Raster(RADAR_SIZE)
+  const P = projector(view)
+  const k = zoomScale(view.z)
+
+  const draw = (pts: Float64Array, width: number, level: number, mode: 'max' | 'clear' = 'max', dashed = false) => {
+    let along = 0
+    let px = P.x(pts[0], pts[1])
+    let py = P.y(pts[0], pts[1])
+    for (let i = 2; i < pts.length; i += 2) {
+      const qx = P.x(pts[i], pts[i + 1])
+      const qy = P.y(pts[i], pts[i + 1])
+      const len = Math.hypot(qx - px, qy - py)
+      // Skip segments that are nowhere near the radar.
+      if (Math.max(px, qx) > -8 && Math.min(px, qx) < RADAR_SIZE + 8 && Math.max(py, qy) > -8 && Math.min(py, qy) < RADAR_SIZE + 8) {
+        r.segment(px, py, qx, qy, width, level, mode, dashed ? { start: along, ...DASH } : undefined)
       }
+      along += len
+      px = qx
+      py = qy
     }
   }
-  return out
+
+  // Base roads, minor first so major roads sit on top.
+  const roads = layers.base.flatMap(t => t.roads).filter(P.visible).sort((a, b) => b.kind - a.kind)
+  for (const l of roads) {
+    const [lvl, w] = ROAD_STYLE[l.kind]
+    const width = l.kind === RoadKind.Water ? 1 : Math.max(1, w * k * (l.ramp ? 0.8 : 1))
+    draw(l.pts, width, l.tunnel ? Math.max(1, lvl - 2) : lvl)
+  }
+
+  // Route: a bright hollow tube along the road ahead.
+  if (layers.route && layers.route.length >= 4) {
+    draw(layers.route, Math.max(6, 7 * k), LEVEL_ROUTE)
+    draw(layers.route, Math.max(2.5, 3.2 * k), 0, 'clear')
+  }
+
+  // Traffic on top: jam solid and thick, slow dashed.
+  if (layers.traffic) {
+    for (const l of layers.traffic.flatMap(t => t.lines).filter(P.visible)) {
+      const base = (l.major ? 3.6 : 2.6) * k
+      if (l.cls === Congestion.Jam) draw(l.pts, Math.max(3.5, base + 2), LEVEL_JAM)
+      else draw(l.pts, Math.max(3, base + 1), LEVEL_SLOW, 'max', true)
+    }
+  }
+
+  r.clipCircle(RADAR_CENTER, RADAR_CENTER, RADAR_RADIUS)
+  return r.levels
 }

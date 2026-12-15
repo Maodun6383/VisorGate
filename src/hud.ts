@@ -34,6 +34,9 @@ export interface RadarPaint {
   heading: number
   weakGps: boolean // hollow arrow = "position may be inaccurate"
   noFix: boolean // no position at all → no arrow
+  trafficCredit?: boolean
+  destBearing?: number | null // destination outside the ring: notch on the ring
+  destDot?: { x: number; y: number } | null // destination inside the ring
 }
 
 export function paintRadar(canvas: HTMLCanvasElement, p: RadarPaint): void {
@@ -109,12 +112,40 @@ export function paintRadar(canvas: HTMLCanvasElement, p: RadarPaint): void {
     }
   }
 
-  // Attribution required by the Map Tiles API policies.
+  // Data attribution (OpenStreetMap map, TomTom traffic) in the free corners.
   ctx.fillStyle = lv(7)
   ctx.font = '600 8px Inter, Arial, sans-serif'
-  ctx.textAlign = 'left'
   ctx.textBaseline = 'alphabetic'
-  ctx.fillText('Google', 1, 142)
+  ctx.textAlign = 'left'
+  ctx.fillText('OSM', 1, 142)
+  if (p.trafficCredit) {
+    ctx.textAlign = 'right'
+    ctx.fillText('TomTom', RADAR_SIZE - 1, 142)
+  }
+
+  // Destination beyond the ring: a small notch on the ring pointing at it.
+  if (p.destBearing != null) {
+    const da = ((p.destBearing - p.heading) * Math.PI) / 180
+    const dx = Math.sin(da), dy = -Math.cos(da)
+    const tx = RADAR_CENTER + dx * (RING_R - 1)
+    const ty = RADAR_CENTER + dy * (RING_R - 1)
+    ctx.fillStyle = lv(15)
+    ctx.beginPath()
+    ctx.moveTo(RADAR_CENTER + dx * (RING_R + 6), RADAR_CENTER + dy * (RING_R + 6))
+    ctx.lineTo(tx - dy * 5, ty + dx * 5)
+    ctx.lineTo(tx + dy * 5, ty - dx * 5)
+    ctx.closePath()
+    ctx.fill()
+  }
+  if (p.destDot) {
+    ctx.fillStyle = lv(15)
+    ctx.strokeStyle = lv(0)
+    ctx.lineWidth = 2
+    ctx.beginPath()
+    ctx.arc(p.destDot.x, p.destDot.y, 4.5, 0, Math.PI * 2)
+    ctx.stroke()
+    ctx.fill()
+  }
 }
 
 export function paintSpeed(canvas: HTMLCanvasElement, kmh: number | null): void {

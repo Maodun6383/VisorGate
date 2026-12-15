@@ -165,3 +165,9 @@ export class Track {
 }
 
 export const kmh = (mps: number | null): number | null => (mps == null ? null : mps * 3.6)
+
+/** Normalised Web Mercator (0..1 across the world), as used by the vector tiles. */
+export function toUV(lat: number, lon: number): { u: number; v: number } {
+  const p = project(lat, lon, 0)
+  return { u: p.x / TILE, v: p.y / TILE }
+}
